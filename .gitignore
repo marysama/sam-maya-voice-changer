@@ -1,0 +1,8 @@
+.venv/
+models-test/
+models-support/
+models/*.onnx
+dist/
+build/
+__pycache__/
+*.spec

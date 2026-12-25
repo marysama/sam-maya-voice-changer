@@ -1,0 +1,38 @@
+name: Build Windows EXE
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build exe (onedir)
+        run: >
+          pyinstaller --noconfirm --windowed
+          --name SamMayaVoiceChanger
+          --collect-all sounddevice
+          app/main.py
+      - name: Smoke test exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/SamMayaVoiceChanger/SamMayaVoiceChanger.exe)) { exit 1 }
+          Get-Item dist/SamMayaVoiceChanger/SamMayaVoiceChanger.exe | Select-Object Name, Length
+      - name: Package zip with models folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/SamMayaVoiceChanger/models | Out-Null
+          Copy-Item models/README-MODELS.txt dist/SamMayaVoiceChanger/models/
+          Compress-Archive -Path dist/SamMayaVoiceChanger -DestinationPath SamMayaVoiceChanger-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SamMayaVoiceChanger-windows
+          path: SamMayaVoiceChanger-windows.zip
