@@ -3,3 +3,6 @@ scipy
 sounddevice
 onnxruntime-directml; sys_platform == "win32"
 onnxruntime; sys_platform != "win32"
+# pyrnnoise diinstall terpisah dengan --no-deps (lihat workflow):
+# hanya binary rnnoise.dll yang dipakai via ctypes, dependensi
+# audiolab/PyAV-nya tidak dibutuhkan dan bikin paket bengkak.

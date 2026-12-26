@@ -47,6 +47,76 @@ def make_session(path: str, providers: list[str]) -> ort.InferenceSession:
         )
 
 
+def smooth_f0(f0: np.ndarray, sing: bool = False) -> np.ndarray:
+    """Haluskan F0 + koreksi lonjakan oktaf, tanpa mem-flatten melodi
+    dan tanpa menghaluskan tawa/repetisi cepat jadi bubur.
+
+    Diproses per run voiced terpisah: jeda unvoiced antar "ha-ha-ha"
+    atau suku kata cepat adalah batas keras, smoothing tidak menyeberang.
+    Run pendek (<5 frame, interjeksi) dibiarkan apa adanya.
+    - Koreksi oktaf: frame ~2x/~0.5x median lokal digeser balik.
+    - Median pendek + EMA log ringan: vibrato tetap lewat.
+    """
+    f0 = np.asarray(f0, dtype=np.float64).copy()
+    voiced = f0 > 0
+    if voiced.sum() < 5:
+        return f0.astype(np.float32)
+    result = f0.copy()
+
+    def median_filter(x: np.ndarray, k: int) -> np.ndarray:
+        if len(x) < k:
+            return x.copy()
+        pad = k // 2
+        xp = np.pad(x, pad, mode="edge")
+        return np.array([np.median(xp[i:i + k]) for i in range(len(x))])
+
+    # Pisahkan run voiced yang dipisah unvoiced >= 2 frame (20 ms).
+    runs = []
+    start = None
+    gap = 0
+    for i, v in enumerate(voiced):
+        if v:
+            if start is None:
+                start = i
+            gap = 0
+        elif start is not None:
+            gap += 1
+            if gap >= 2:
+                runs.append((start, i - gap + 1))
+                start = None
+                gap = 0
+    if start is not None:
+        runs.append((start, len(f0)))
+
+    for a, b in runs:
+        seg = f0[a:b].copy()
+        mask = seg > 0
+        if mask.sum() < 5:
+            continue  # interjeksi pendek: jangan diutak-atik
+        idx = np.arange(len(seg))
+        filled = seg.copy()
+        filled[~mask] = np.interp(idx[~mask], idx[mask], seg[mask])
+        local_med = median_filter(filled, 15)
+        ratio = filled / np.maximum(local_med, 1.0)
+        filled = np.where((ratio > 1.7) & (ratio < 2.35), filled / 2.0, filled)
+        filled = np.where((ratio > 0.42) & (ratio < 0.59), filled * 2.0, filled)
+        filled = median_filter(filled, 5 if sing else 3)
+        alpha = 0.45 if sing else 0.6
+        logf = np.log(np.maximum(filled, 1.0))
+        out = np.empty_like(logf)
+        acc = logf[0]
+        for i, v in enumerate(logf):
+            # Lompatan nada asli/tawa tidak ditahan.
+            aa = alpha if abs(v - acc) < 0.35 else 0.9
+            acc = acc + aa * (v - acc)
+            out[i] = acc
+        seg_out = np.exp(out)
+        seg_out[~mask] = 0.0
+        result[a:b] = seg_out
+    result[~voiced] = 0.0
+    return result.astype(np.float32)
+
+
 def coarse_pitch(f0: np.ndarray) -> np.ndarray:
     """F0 Hz -> bin mel 1..255 (rentang 50..1100 Hz), standar RVC."""
     f0_min, f0_max = 50.0, 1100.0
@@ -72,6 +142,8 @@ class VoiceEngine:
         self._voice_sessions: dict[str, ort.InferenceSession] = {}
         self.provider_used = self.vec.get_providers()[0]
         self.last_convert_ms = 0.0
+        self.last_f0_raw = None
+        self.last_f0_smooth = None
 
     def _voice(self, name: str) -> ort.InferenceSession:
         if name not in self._voice_sessions:
@@ -87,7 +159,8 @@ class VoiceEngine:
         return out
 
     def convert(
-        self, audio16k: np.ndarray, voice: str, pitch_semitones: float
+        self, audio16k: np.ndarray, voice: str, pitch_semitones: float,
+        sing: bool = False,
     ) -> np.ndarray:
         """audio16k float32 mono -> audio 40 kHz float32 mono."""
         t0 = time.perf_counter()
@@ -120,7 +193,10 @@ class VoiceEngine:
 
         frames = min(feats.shape[1], f0.shape[0], max(1, len(audio) // HOP))
         feats = feats[:, :frames, :]
-        f0 = f0[:frames] * float(2.0 ** (pitch_semitones / 12.0))
+        self.last_f0_raw = f0[:frames].copy()
+        f0 = smooth_f0(f0[:frames], sing=sing)
+        self.last_f0_smooth = f0.copy()
+        f0 = f0 * float(2.0 ** (pitch_semitones / 12.0))
         pitch = coarse_pitch(f0.copy())
 
         session = self._voice(voice)

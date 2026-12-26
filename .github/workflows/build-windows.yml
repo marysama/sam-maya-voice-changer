@@ -15,17 +15,27 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
+          # pyrnnoise hanya diambil binary rnnoise.dll-nya (dimuat via
+          # ctypes). --no-deps supaya audiolab/PyAV (~100 MB) yang
+          # ditarik pyrnnoise tidak ikut masuk paket.
+          pip install --no-deps pyrnnoise
       - name: Build exe (onedir)
         run: >
           pyinstaller --noconfirm --windowed
           --name SamMayaVoiceChanger
           --collect-all sounddevice
+          --collect-binaries pyrnnoise
+          --hidden-import dsp
+          --hidden-import engine
           app/main.py
-      - name: Smoke test exe exists
+      - name: Smoke test exe + rnnoise.dll exists
         shell: pwsh
         run: |
           if (-not (Test-Path dist/SamMayaVoiceChanger/SamMayaVoiceChanger.exe)) { exit 1 }
           Get-Item dist/SamMayaVoiceChanger/SamMayaVoiceChanger.exe | Select-Object Name, Length
+          $dll = Get-ChildItem -Recurse dist/SamMayaVoiceChanger -Filter rnnoise.dll
+          if (-not $dll) { Write-Host "WARNING: rnnoise.dll tidak ketemu, app akan fallback spectral gate" }
+          else { $dll | Select-Object FullName, Length }
       - name: Package zip with models folder
         shell: pwsh
         run: |
