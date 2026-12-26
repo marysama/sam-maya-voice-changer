@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,3 +48,13 @@ jobs:
         with:
           name: SamMayaVoiceChanger-windows
           path: SamMayaVoiceChanger-windows.zip
+      - name: Publish zip to GitHub Release v2 (download publik)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v2 --repo ${{ github.repository }} 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v2 --repo ${{ github.repository }} --title "Sam/Maya Voice Changer v2" --notes "NR kuat RNNoise + proteksi bisik + AGC + mode Bicara/Bisik/Nyanyi. Taruh Sam.onnx/Maya.onnx di folder models di samping exe."
+          }
+          gh release upload v2 SamMayaVoiceChanger-windows.zip --repo ${{ github.repository }} --clobber
